@@ -1,52 +1,48 @@
-on: 
-  workflow_dispatch: 
+on:
+  workflow_dispatch:
   pull_request: {}
   push:
     branches:
-    - main
+      - main
+      - master
     paths:
-    - .github/workflows/semgrep.yml
-  schedule:
-  # random HH:MM to avoid a load spike on GitHub Actions at 00:00
-  - cron: 05 5 * * 1
-name: Semgrep
+      - .github/workflows/semgrep-supply-chain.yml
+
 jobs:
-  buildGradleLockFile: 
-      runs-on: ubuntu-latest
-      steps:
-      - uses: actions/checkout@v3
-      - name: Set up JDK 17
+  semgrep-supply-chain:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set up JDK
         uses: actions/setup-java@v3
         with:
-          java-version: '17'
-          distribution: 'temurin' 
-      - name: Build with Gradle
-        run: | 
-          export GRADLE_USER_HOME=`pwd`/.gradle
-          echo "dependencyLocking { lockAllConfigurations() }" >> build.gradle
-          ./gradlew assemble
-          ./gradlew check
-          gradle dependencies --write-locks
-          gradle clean compileJava
-      - name: Build Dependency Lock File
-        run: gradle dependencies --write-locks
-      - name: Upload Gradle Lock File
-        uses: actions/upload-artifact@v4
+          java-version: '17'  # Adjust to your project's Java version (11, 17, 21, etc.)
+          distribution: 'temurin'
+      
+      - name: Cache Gradle packages
+        uses: actions/cache@v3
         with:
-          name: gradlelockfile
-          path: gradle.lockfile
-  semgrep:
-    needs: buildGradleLockFile
-    name: Scan
-    runs-on: ubuntu-20.04
-    env:
-      SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
-    container:
-      image: returntocorp/semgrep
-    steps:
-      - uses: actions/checkout@v3
-      - name: Download artifact from previous job
-        uses: actions/download-artifact@v3
-        with:
-          name: gradlelockfile
-      - run: semgrep ci
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+      
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+      
+      - name: Run Semgrep Supply Chain Scan
+        env:
+          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+        run: |
+          docker pull semgrep/semgrep
+          docker run --rm \
+            -e SEMGREP_APP_TOKEN=$SEMGREP_APP_TOKEN \
+            -v "$(pwd):$(pwd)" \
+            --workdir $(pwd) \
+            semgrep/semgrep \
+            semgrep ci --supply-chain --allow-local-builds --verbose
